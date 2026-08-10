@@ -196,10 +196,17 @@ extern "C" {
 }
 
 // Sin banner: el UART debe quedar como un stream limpio de bytes del
-// ticket. Para verificar que el firmware esta vivo:
+// ticket. Por la misma razon el eco de los comandos esta suprimido
+// mientras se captura (ver loop()). Para verificar que el firmware
+// esta vivo:
 //   - 5 destellos del LED al boot (en setup() abajo).
-//   - LED solido encendido durante la operacion normal (modo continuo).
-//   - Pulsando 'h' por UART se obtiene el menu desde capture.c.
+//   - LED parpadeando 1 Hz durante la captura, ambar solido en pausa.
+//   - Pulsando 'p' y luego 'h' por UART se obtiene el menu de capture.c.
+//
+// Lo unico que capture.c puede inyectar en el stream por su cuenta es
+// "Synchronization error..." (capture.c::process_buffer), que aparece si
+// el ajuste de velocidad no corresponde al bus. Es codigo upstream y no
+// se toca; si molesta en post, filtrar esa linea.
 
 // Callback del timer hardware. Corre en ISR de core 0 (no compite con
 // core 1). Solo hace lecturas atomicas de los heartbeats y, si ambos
@@ -246,10 +253,30 @@ void setup()
   if (watchdog_caused_reboot())
     sniffer_write("# watchdog reset\r\n", 18);
 
-  // arduino-pico instala un IRQ en SIO_IRQ_PROC0 que drena la FIFO
-  // inter-core buscando un comando interno suyo. Si esta activo, roba
-  // los echos del bootrom durante el handshake multicore de capture.c
-  // y core1_start() se cuelga. Lo desactivamos y limpiamos la FIFO.
+  // CRITICO. El core arduino-pico se apropia de la FIFO inter-core, que
+  // es justo el canal que capture.c usa para arrancar core 1 y para
+  // recibir comandos. Cadena exacta (cores/rp2040):
+  //
+  //   main.cpp:171        rp2040.fifo.registerCore()  <- ANTES de setup()
+  //   RP2040Support.h:180   irq_set_exclusive_handler(SIO_IRQ_PROC0, _irq)
+  //   RP2040Support.h:181   irq_set_enabled(SIO_IRQ_PROC0, true)
+  //   RP2040Support.h:256   _irq: while (multicore_fifo_rvalid()) pop()
+  //
+  // Ese _irq descarta todo lo que no sea su token _GOTOSLEEP. Con el
+  // activo se come el eco que el bootrom de core 1 devuelve por cada
+  // palabra del handshake, y capture.c::core1_start() queda colgado para
+  // siempre en su "while (0 == (SIO->FIFO_ST & VLD_Msk));".
+  //
+  // Lo desactivamos (el handler sigue registrado, solo deshabilitado en
+  // el NVIC de core 0) y drenamos lo que hubiera quedado. El orden
+  // importa: primero deshabilitar, luego drenar.
+  //
+  // Consecuencia a respetar: este firmware NO puede definir setup1() ni
+  // loop1(). Si existieran, el core lanzaria core 1 por su cuenta con
+  // multicore_launch_core1() y chocaria de frente con core1_start().
+  // Tampoco usar EEPROM.commit() ni LittleFS: escriben en flash via
+  // idleOtherCore(), que empuja _GOTOSLEEP por esta FIFO y espera un ACK
+  // que core 1 (corriendo core1_main(), sin este IRQ) nunca dara.
   irq_set_enabled(SIO_IRQ_PROC0, false);
   while (sio_hw->fifo_st & SIO_FIFO_ST_VLD_BITS)
     (void)sio_hw->fifo_rd;
@@ -291,10 +318,22 @@ void loop()
   {
     int c = Serial1.read();
 
-    // Eco local: las terminales UART normalmente lo necesitan.
-    char ch = (char)c;
-    sniffer_write(&ch, 1);
-    if (ch == '\r') sniffer_write("\n", 1);
+    // Eco local SOLO en pausa. Mientras g_capturing esta activo el UART
+    // tiene que ser un stream puro de bytes del ticket: un caracter de
+    // eco se incrustaria en mitad del payload ESC/POS y corromperia el
+    // volcado. En pausa si interesa el eco, porque ahi es cuando se
+    // reconfigura con 'h', 'e', 'g', 'l'... y las terminales UART no
+    // hacen eco local por su cuenta.
+    //
+    // Se evalua ANTES de actualizar g_capturing: la 'p' que pausa no se
+    // ve (la senal de que entro es el LED en ambar solido), y la 's' que
+    // reanuda si se ve porque se teclea estando aun en pausa.
+    if (!g_capturing)
+    {
+      char ch = (char)c;
+      sniffer_write(&ch, 1);
+      if (ch == '\r') sniffer_write("\n", 1);
+    }
 
     if      (c == 's') { g_capturing = true;  g_last_autopoke = now; }
     else if (c == 'p') { g_capturing = false; }

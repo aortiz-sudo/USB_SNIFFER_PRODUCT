@@ -31,9 +31,10 @@
 
 extern void sniffer_write(const char *s, int n);
 
-// Heartbeat para el watchdog (definido en main.cpp). Un dump grande a
-// 9600 baud puede tardar varios segundos; sin bumpear esto, el watchdog
-// nos resetearia en mitad de la emision.
+// Heartbeat para el watchdog (definido en main.cpp). A 115200 baud son
+// ~11.5 KB/s, asi que emitir un ciclo con decenas de KB de payload tarda
+// varios segundos; sin bumpear esto, el watchdog nos resetearia en mitad
+// de la emision.
 extern volatile uint32_t g_core1_heartbeat;
 
 //-- helpers de formateo (necesarios para print_help en capture.c) ----------

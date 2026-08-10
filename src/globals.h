@@ -31,11 +31,12 @@
 extern "C" {
 #endif
 
-// 4 K x uint32_t = 16 KB capture buffer en .bss.
+// 32 K x uint32_t = 128 KB de buffer de captura en .bss (de los 264 KB
+// de SRAM del RP2040).
 // Mas pequeno = ventana de dump tras cada ciclo mas corta, pero tambien
 // significa que un ticket que no quepa entero en un ciclo se repartira
-// en varios y tendras una ventana ciega en medio. Subir a 8K-32K si
-// notas tickets cortados.
+// en varios y tendras una ventana ciega en medio. Bajar a 8K-16K si
+// hace falta SRAM; subir no cabe con holgura.
 #define BUFFER_SIZE  (32 * 1024)
 
 enum

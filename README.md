@@ -10,12 +10,42 @@ simple o NeoPixel.
 
 ## Características
 
-- Captura pasiva de USB **Full-Speed** en un tap sobre GPIO10 (DP) / GPIO11 (DM).
+- Captura **pasiva** de USB **Full-Speed** en un tap sobre GPIO10 (DP) / GPIO11 (DM).
+  Solo escucha el bus: no intercepta, no reinyecta y no altera el tráfico.
 - Decodificación en el **core 1** del RP2040 mediante PIO; el core 0 gestiona los
   comandos del analista.
 - Reloj de sistema fijado a **120 MHz** (requerido por el timing del PIO en `capture.c`).
 - Salida y comandos por **UART0** (`Serial1`, GP0/GP1) para dejar el USB nativo
   libre para el flasheo con `picotool`.
+- **Filtro ESC/POS**: en vez de un dump tipo Wireshark, el UART emite únicamente
+  el payload de las transacciones host → impresora (OUT a endpoint bulk ≠ 0).
+  Sin SOFs, sin transferencias de control, sin respuestas IN ni metadatos.
+- **Modo continuo**: arranca capturando solo y se re-arma cada 250 ms, sin
+  intervención del usuario.
+
+## Uso
+
+Al encender empieza a capturar; los bytes del ticket salen por el UART en crudo.
+Para reconfigurar en campo hay que **pausar primero** con `p`:
+
+| Tecla | Efecto |
+|-------|--------|
+| `p`   | Pausa la captura (LED ámbar sólido) |
+| `s`   | Reanuda la captura (LED parpadeando 1 Hz) |
+| `h`   | Menú de ayuda y ajustes actuales |
+| `e`   | Alterna velocidad de captura (Full / Low) |
+| `g`   | Alterna trigger externo (GPIO18) |
+| `l`   | Cicla el límite de paquetes por ciclo |
+
+> El eco de los comandos está **suprimido mientras captura**, para que el stream de
+> payload no se contamine. En pausa el eco se activa y se puede teclear con normalidad.
+
+### Duplicados
+
+El filtro emite el payload al ver el `DATA0`/`DATA1`, sin esperar el `ACK`. Si la
+impresora responde `NAK` y el host reintenta, el mismo bloque aparecerá dos veces.
+Es deliberado: duplicar de forma visible (y limpiable en post) es preferible a perder
+bytes en silencio.
 
 ## Placas soportadas
 
@@ -57,4 +87,4 @@ Se conecta directamente al bus a analizar:
 [BSD 3-Clause](LICENSE).
 
 - Copyright (c) 2021-2022, Alex Taradov — USB Sniffer Lite (upstream).
-- Copyright (c) 2026, Adan Ortiz — adaptación a RP2040 / USB MITM.
+- Copyright (c) 2026, Adan Ortiz — adaptación a RP2040 / USB SNIFFER.
